@@ -1,0 +1,35 @@
+# 機密憑證與金鑰
+.env
+.env.*
+!.env.example
+credentials*.json
+token*.json
+*secret*.json
+client_secret*.json
+
+# 物件對照表（含實際地址與水電瓦斯用戶號碼等個資）
+config/properties.json
+!config/properties.json.example
+
+# 帳單 PDF 與測試樣本（含個資）
+*.pdf
+test_samples/
+temp_downloads/
+test_output/
+
+# 執行日誌（含處理歷程與帳單資訊）
+logs/
+*.log
+
+# Python 快取與虛擬環境
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+env/
+
+# 作業系統暫存檔
+.DS_Store
+Thumbs.db
+desktop.ini

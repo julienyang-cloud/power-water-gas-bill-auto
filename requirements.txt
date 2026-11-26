@@ -1,0 +1,20 @@
+# 安裝： .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# 已在 Python 3.11.9 + Windows 11 驗證通過
+
+# Google API / 試算表
+google-api-python-client>=2.202.0
+google-auth-oauthlib>=1.5.0
+gspread>=6.2.1
+python-dotenv>=1.2.4
+
+# 金鑰管理（Windows 認證管理員 / Keyring）
+keyring>=25.7.0
+
+# PDF 解密與文字擷取
+pikepdf>=10.18.2
+pdfplumber>=0.11.11
+pymupdf>=2.1.0
+
+# OCR 備援（掃描件才需要；未安裝時程式會自動停用）
+paddleocr>=3.7.0
+paddlepaddle>=3.3.1
