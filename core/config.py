@@ -56,8 +56,14 @@ def get_keyring_passwords() -> list[str]:
     return []
 
 
-def set_keyring_passwords(passwords: str | list[str]) -> bool:
-    """將 PDF 密碼寫入 Windows 認證管理員 (Keyring)。"""
+def set_keyring_passwords(
+    passwords: str | list[str], *, append: bool = False
+) -> bool:
+    """將 PDF 密碼寫入 Windows 認證管理員 (Keyring)。
+
+    append=True 時會保留原有密碼並新增（重複者自動略過）；
+    預設 False 為覆寫全部，請小心使用。
+    """
     import keyring
 
     if isinstance(passwords, list):
@@ -68,6 +74,15 @@ def set_keyring_passwords(passwords: str | list[str]) -> bool:
             for p in re.split(r"[,，;；\s\r\n]+", str(passwords).strip().strip('"').strip("'"))
             if p.strip()
         ]
+
+    if append:
+        existing = get_keyring_passwords()
+        merged: list[str] = []
+        for item in [*existing, *tokens]:
+            if item not in merged:
+                merged.append(item)
+        tokens = merged
+
     val = ",".join(tokens)
     keyring.set_password(KEYRING_SERVICE, KEYRING_KEY, val)
     return True

@@ -104,6 +104,8 @@ https://docs.google.com/spreadsheets/d/【這段就是 GOOGLE_SHEET_ID】/edit
 ```
 
 - 密碼會加密存放於 Windows 系統憑證存放區，只有目前使用者帳號可讀取。
+- **預設為「新增」**：再次執行只會把新密碼加進去，不會覆蓋已儲存的密碼；重複者會自動略過。
+- 若要一次清空並重設，請加 `--replace`：`python set_password.py "密碼1,密碼2" --replace`。
 - 設定後，`.env` 中的 `PDF_PASSWORDS` 即可刪除或留空。
 - 可用 `python set_password.py --show` 檢查設定狀態（會自動遮罩）。
 
@@ -114,7 +116,7 @@ https://docs.google.com/spreadsheets/d/【這段就是 GOOGLE_SHEET_ID】/edit
 ```ini
 GMAIL_QUERY=(subject:"新竹瓦斯_代繳通知單" OR subject:"台電ebill_電費通知" OR subject:"台灣自來水公司_帳單通知") has:attachment filename:pdf -label:已處理_已歸檔
 PDF_PASSWORDS=                 # 若已使用 set_password.cmd 設定 Keyring，此處請留空
-OUTPUT_BASE_DIR=D:/Bills_Archive
+OUTPUT_BASE_DIR=C:/Bills_Archive
 GOOGLE_SHEET_ID=你的試算表ID
 MIN_BILL_YEAR=2026             # 帳單起始年份篩選（預設 2026 年，2026 年以前將略過）
 ```

@@ -90,6 +90,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("password", nargs="?", default=None, help="密碼（多組以逗號或空格分隔）")
     parser.add_argument("--show", action="store_true", help="查看目前設定狀態")
     parser.add_argument("--clear", action="store_true", help="清除目前儲存的密碼")
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="覆寫全部密碼（預設為在原有密碼後新增，不會覆蓋）",
+    )
     args = parser.parse_args(argv)
 
     if args.show:
@@ -117,12 +122,17 @@ def main(argv: list[str] | None = None) -> int:
     if not passwords:
         return 1
 
-    if set_keyring_passwords(passwords):
+    before = get_keyring_passwords()
+    if set_keyring_passwords(passwords, append=not args.replace):
         saved = get_keyring_passwords()
+        added = len(saved) - len(before)
         print()
         print("======================================================")
         print("✓ 成功儲存至 Windows 認證管理員 (Keyring)！")
-        print(f"  已儲存組數：{len(saved)} 組")
+        if args.replace:
+            print(f"  模式：覆寫（已儲存 {len(saved)} 組）")
+        else:
+            print(f"  模式：新增（本次新增 {added} 組，合計 {len(saved)} 組）")
         for idx, pwd in enumerate(saved, 1):
             print(f"    密碼 {idx}：{mask(pwd, keep=2)}")
         print("======================================================")
