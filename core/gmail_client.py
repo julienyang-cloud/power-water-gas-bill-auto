@@ -111,22 +111,37 @@ class GmailClient:
             body = part.get("body") or {}
             attachment_id = body.get("attachmentId")
 
-            if not attachment_id:
-                continue
             if not filename.lower().endswith(".pdf"):
                 continue
-            if attachment_id in seen:
-                continue
-            seen.add(attachment_id)
 
-            attachment = (
-                self.service.users()
-                .messages()
-                .attachments()
-                .get(userId="me", messageId=message_id, id=attachment_id)
-                .execute()
-            )
-            raw = base64.urlsafe_b64decode(attachment.get("data", ""))
+            if attachment_id:
+                # 大型附件：內容需另外呼叫 attachments().get() 取得
+                dedupe_key = attachment_id
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                attachment = (
+                    self.service.users()
+                    .messages()
+                    .attachments()
+                    .get(userId="me", messageId=message_id, id=attachment_id)
+                    .execute()
+                )
+                raw = base64.urlsafe_b64decode(attachment.get("data", ""))
+            else:
+                # 小型附件：內容直接內嵌在 body.data（沒有 attachmentId）
+                data = body.get("data")
+                if not data:
+                    continue
+                dedupe_key = f"{filename}:{body.get('size')}"
+                if dedupe_key in seen:
+                    continue
+                seen.add(dedupe_key)
+                raw = base64.urlsafe_b64decode(data)
+
+            if not raw:
+                logger.warning("附件「%s」解碼後為空，略過。", filename)
+                continue
 
             target = dest_dir / f"{message_id}_{index}_{safe_filename(filename)}"
             target.write_bytes(raw)
