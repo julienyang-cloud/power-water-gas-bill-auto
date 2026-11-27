@@ -115,6 +115,8 @@ class Settings:
     label_name: str = DEFAULT_LABEL
     ocr_min_chars: int = 50
     min_year: int = 2026
+    # 歸檔保留的文件種類：notice（通知單）/ receipt（繳費憑證）/ both（兩者）
+    archive_doc_kind: str = "notice"
 
 
 def _env(name: str) -> str:
@@ -222,6 +224,10 @@ def load_settings(
     # 年份限制（預設 2026）
     effective_min_year = min_year if min_year is not None else _env_int("MIN_BILL_YEAR", 2026)
 
+    archive_doc_kind = (_env("ARCHIVE_DOC_KIND") or "notice").lower()
+    if archive_doc_kind not in {"notice", "receipt", "both"}:
+        archive_doc_kind = "notice"
+
     settings = Settings(
         gmail_query=gmail_query,
         pdf_passwords=passwords,
@@ -237,5 +243,6 @@ def load_settings(
         label_name=_env("PROCESSED_LABEL") or DEFAULT_LABEL,
         ocr_min_chars=_env_int("OCR_MIN_CHARS", 50),
         min_year=effective_min_year,
+        archive_doc_kind=archive_doc_kind,
     )
     return settings

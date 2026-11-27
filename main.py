@@ -5,9 +5,9 @@ Step 1  Gmail 搜尋並下載 PDF 附件
 Step 2  PDF 解密（pikepdf / pymupdf 雙引擎，密碼讀取自 Windows Keyring 或 .env）
 Step 3  pdfplumber 擷取文字，必要時以 PaddleOCR 備援
 Step 4  水 / 電 / 瓦斯專用解析器（支援年份篩選，預設 >= 2026）
-Step 5  依物件關鍵字與地址分類歸檔
+Step 5  依物件關鍵字與地址分類歸檔（預設每期只留通知單，不重複存繳費憑證）
 Step 6  寫入 Google Sheet 獨立分頁（去重；dry-run 模式亦會寫入試算表以便驗證）
-Step 7  加上「已處理_已歸檔」標籤並清除暫存檔（dry-run 模式保留標籤未貼）
+Step 7  加上「已處理_已歸檔」標籤並清除暫存檔（dry-run 模式不搬檔、不貼標籤）
 """
 
 from __future__ import annotations
@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 
-from core.archiver import archive_pdf
+from core.archiver import DOC_KIND_LABELS, archive_pdf, detect_doc_kind
 from core.classifier import PropertyClassifier
 from core.config import (
     delete_keyring_passwords,
@@ -118,7 +118,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--dry-run",
         action="store_true",
-        help="dry-run 測試模式：寫入 Google 試算表並預覽歸檔，但保留 Gmail 標籤未貼（信件保留於收件匣）",
+        help="dry-run 測試模式：寫入 Google 試算表並預覽歸檔路徑，但不搬動檔案、不貼 Gmail 標籤",
     )
     parser.add_argument(
         "--no-sheet",
@@ -253,27 +253,40 @@ def process_pdf(
     if missing:
         logger.warning("  ├─ [欄位缺漏] ⚠ 未抓取欄位: %s", "、".join(missing))
 
-    # 歸檔處理
+    # 歸檔處理（dry-run 只預覽，不搬動檔案，避免重複歸檔）
     archive_path = None
-    if not no_archive:
-        archive_path = archive_pdf(
+    canonical_name = f"{record.period or '未知年月'}_{record.bill_type}.pdf"
+    relative_name = f"{property_info['folder_name']}/{canonical_name}"
+
+    if dry_run or no_archive:
+        logger.info("  ├─ [歸檔預覽] ⚡ %s（未搬動檔案）", relative_name)
+    else:
+        doc_kind = detect_doc_kind(extraction.text)
+        result = archive_pdf(
             decrypted,
             settings.output_base_dir,
             property_info["folder_name"],
             record.period,
             record.bill_type,
+            doc_kind=doc_kind,
+            keep=settings.archive_doc_kind,
         )
-        try:
-            relative_name = archive_path.relative_to(settings.output_base_dir).as_posix()
-        except ValueError:
-            relative_name = archive_path.name
-        logger.info("  ├─ [歸檔] ✓ %s", archive_path)
-    else:
-        relative_name = (
-            f"[預覽] {property_info['folder_name']}/"
-            f"{record.period or '未知年月'}_{record.bill_type}.pdf"
-        )
-        logger.info("  ├─ [歸檔預覽] ⚡ %s", relative_name)
+        archive_path = result.path
+
+        if result.action == "archived":
+            logger.info(
+                "  ├─ [歸檔] ✓ %s（%s）",
+                archive_path,
+                DOC_KIND_LABELS.get(doc_kind, doc_kind),
+            )
+        elif result.action == "replaced":
+            logger.info("  ├─ [歸檔] ✓ %s（以通知單取代先前的憑證）", archive_path)
+        elif result.action == "skipped_duplicate":
+            logger.info("  ├─ [歸檔] ⊘ 內容相同，已存在 %s", relative_name)
+        elif result.action == "skipped_receipt":
+            logger.info("  ├─ [歸檔] ⊘ 略過繳費憑證（每期只保留通知單）")
+        else:
+            logger.info("  ├─ [歸檔] ⊘ 已有同檔名檔案，略過（%s）", relative_name)
 
     # 寫入 Google 試算表（dry-run 亦會進入試算表以便檢查）
     sheet_status = "skipped_no_sheet"
@@ -360,7 +373,7 @@ def main(argv: list[str] | None = None) -> int:
 
     logger = setup_logger(settings.log_dir, verbose=not args.quiet)
 
-    mode_desc = "dry-run（寫入試算表，保留 Gmail 標籤未貼）" if args.dry_run else "正式執行（寫入試算表、歸檔、加上 Gmail 標籤）"
+    mode_desc = "dry-run（寫入試算表預覽，不搬檔、不貼 Gmail 標籤）" if args.dry_run else "正式執行（寫入試算表、歸檔、加上 Gmail 標籤）"
     year_filter_desc = f"= {args.year} 年" if args.year else f">= {settings.min_year} 年（{settings.min_year} 年以前略過）"
 
     logger.info("======================================================================")
