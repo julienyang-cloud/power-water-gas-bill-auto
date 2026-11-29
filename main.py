@@ -7,7 +7,7 @@ Step 3  pdfplumber 擷取文字，必要時以 PaddleOCR 備援
 Step 4  水 / 電 / 瓦斯專用解析器（支援年份篩選，預設 >= 2026）
 Step 5  依物件關鍵字與地址分類歸檔（預設每期只留通知單，不重複存繳費憑證）
 Step 6  寫入 Google Sheet 獨立分頁（去重；dry-run 模式亦會寫入試算表以便驗證）
-Step 7  加上「已處理_已歸檔」標籤並清除暫存檔（dry-run 模式不搬檔、不貼標籤）
+Step 7  加上「已處理_已歸檔」標籤並清除暫存檔（含失敗案例；dry-run 不搬檔、不貼標籤）
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import time
 import traceback
 from dataclasses import dataclass
 from datetime import datetime
@@ -59,6 +60,30 @@ def _configure_stdout() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
         except Exception:
             pass
+
+
+def purge_stale_temp_files(temp_dir: Path, max_age_hours: int, logger) -> int:
+    """刪除 temp_downloads 中超過指定時數的 PDF。
+
+    避免程式異常中斷（例如斷電、被強制關閉）後，解密後的個資 PDF 長期殘留。
+    max_age_hours <= 0 時停用。
+    """
+    if max_age_hours <= 0:
+        return 0
+
+    cutoff = time.time() - max_age_hours * 3600
+    removed = 0
+    for path in Path(temp_dir).glob("*.pdf"):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            logger.warning("無法清除過期暫存檔 %s：%s", path.name, exc)
+
+    if removed:
+        logger.info("已清除 %d 份過期暫存 PDF（超過 %d 小時）", removed, max_age_hours)
+    return removed
 
 
 def check_bill_year(
@@ -153,7 +178,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="排程模式強制執行，忽略日期檢核",
     )
     parser.add_argument("--no-ocr", action="store_true", help="停用 PaddleOCR 備援")
-    parser.add_argument("--keep-temp", action="store_true", help="保留 temp_downloads 暫存檔")
+    parser.add_argument(
+        "--keep-temp",
+        action="store_true",
+        help="保留 temp_downloads 暫存檔（預設每次執行結束都會刪除，含失敗案例）",
+    )
     parser.add_argument("--query", default=None, help="覆寫 .env 的 GMAIL_QUERY")
     parser.add_argument("--quiet", action="store_true", help="只顯示警告與錯誤")
     parser.add_argument("--debug", action="store_true", help="發生錯誤時印出完整 traceback")
@@ -389,6 +418,7 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         settings.temp_dir.mkdir(parents=True, exist_ok=True)
+        purge_stale_temp_files(settings.temp_dir, settings.temp_max_age_hours, logger)
         if not args.no_archive:
             try:
                 settings.output_base_dir.mkdir(parents=True, exist_ok=True)
@@ -530,16 +560,16 @@ def main(argv: list[str] | None = None) -> int:
         elif args.dry_run and message_all_ok:
             logger.info("  └─ [Gmail] ⚡ [dry-run] 標籤保留未貼（信件保留於收件匣，供後續正式執行）")
 
-        # 暫存檔清理
-        if not args.keep_temp and message_all_ok:
+        # 暫存檔清理：不論成功或失敗都清除，避免解密後的個資 PDF 殘留
+        if args.keep_temp:
+            logger.info("  暫存檔保留於 %s（--keep-temp）", settings.temp_dir)
+        else:
             for path in [*pdf_files, *decrypted_files]:
                 try:
                     if path.exists():
                         path.unlink()
                 except OSError as exc:
                     logger.warning("  無法刪除暫存檔 %s：%s", path.name, exc)
-        else:
-            logger.info("  暫存檔保留於 %s", settings.temp_dir)
 
         logger.info("└─────────────────────────────────────────────────────────────\n")
 

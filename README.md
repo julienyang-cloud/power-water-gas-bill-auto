@@ -43,16 +43,24 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 .\setup_env.ps1
 ```
 
-腳本會自動：建立 `.venv`、安裝套件、嘗試安裝 PaddleOCR、複製 `.env`、執行環境檢查。
+腳本會自動：建立 `.venv`、依 `requirements.txt`（版本已鎖定）安裝套件、嘗試安裝 PaddleOCR、複製 `.env`、執行環境檢查。
 
 ### 手動安裝
 
 ```powershell
 py -3.11 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install google-api-python-client google-auth-oauthlib gspread python-dotenv pikepdf pdfplumber pymupdf
-.\.venv\Scripts\python.exe -m pip install paddlepaddle paddleocr   # 可選，掃描件才需要
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt   # 可選，掃描件才需要
 ```
+
+所有版本均以 `==` 精確鎖定；`requirements.lock` 另含完整 transitive 相依，供需要完全可重現的環境使用：
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements.lock
+```
+
+GitHub Actions 每次 push／PR 及每週會執行 `pip-audit` 弱點掃描（`.github/workflows/security-audit.yml`）。
 
 ---
 
@@ -376,7 +384,8 @@ A：日誌中的用戶編號只顯示前 4 碼，地址不會寫入日誌；完�
 - `.env`、`credentials.json`、`token.json`、`config/properties.json`、`test_samples/`、`logs/`、`temp_downloads/` 均已列入 `.gitignore`。
 - PDF 解密密碼存放於 Windows 認證管理員（Keyring），程式與日誌**不會印出明文密碼**，只顯示「使用第 N 組密碼」。
 - 日誌中的用戶編號會遮罩（僅保留前 4 碼），完整地址不寫入日誌。
-- 解密後的 PDF 暫存在 `temp_downloads/`，成功後立即刪除；失敗時保留供排查，請自行確認後清理。
+- 解密後的 PDF 暫存在 `temp_downloads/`，**每次執行結束（不論成功或失敗）都會刪除**；僅在加上 `--keep-temp` 時保留。程式啟動時另會清除超過 `TEMP_MAX_AGE_HOURS`（預設 24 小時）的殘留 PDF。
+- 歸檔目錄與暫存目錄會包含解密後的帳單（含地址、用戶號碼、金額）。程式不加密這些檔案以維持可直接開啟，請將 `OUTPUT_BASE_DIR` 與 `temp_downloads/` 放在受 **BitLocker / EFS** 保護的磁碟區，並限制 Windows 帳戶權限。
 - 程式不會上傳 PDF 內容到任何第三方服務；OCR 在本機執行。
 - 本程式**不含任何遙測、追蹤或第三方上傳**；唯一對外連線是 Google 官方 API（Gmail / Sheets）。
 - 未使用 `eval` / `exec` / 動態下載執行，無遠端程式碼載入行為。

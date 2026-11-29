@@ -31,6 +31,12 @@
 - 使用者自行外洩 `.env`、`config/properties.json` 或 `token.json` 所造成的問題
 - 使用者未依文件設定 Google OAuth 權限範圍所造成的問題
 
+## 資料落地（at-rest）保護
+
+- 歸檔目錄（`OUTPUT_BASE_DIR`）與 `temp_downloads/` 會包含**解密後**的帳單 PDF（地址、用戶號碼、金額）。
+- 程式預設不加密歸檔檔案，以維持可直接開啟；請務必將這兩個目錄放在受 **BitLocker**（或 EFS）保護的磁碟區，並限制 Windows 帳戶權限。
+- 暫存 PDF 於每次執行結束後刪除（`--keep-temp` 除外）；程式啟動時另會清除超過 `TEMP_MAX_AGE_HOURS`（預設 24 小時）的殘留檔。
+
 ## 使用提醒
 
 - 請勿將 `.env`、`credentials.json`、`token.json`、`config/properties.json` 提交到任何 repo。

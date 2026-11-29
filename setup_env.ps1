@@ -72,25 +72,17 @@ if (-not (Invoke-Pip -Arguments @("install", "--upgrade", "pip"))) {
 }
 
 Write-Host ""
-Write-Host "=== 3. 安裝主要套件 ===" -ForegroundColor Cyan
-$corePackages = @(
-    "google-api-python-client",
-    "google-auth-oauthlib",
-    "gspread",
-    "python-dotenv",
-    "keyring",
-    "pikepdf",
-    "pdfplumber",
-    "pymupdf"
-)
-if (-not (Invoke-Pip -Arguments (@("install") + $corePackages))) {
+Write-Host "=== 3. 安裝主要套件（requirements.txt，版本已鎖定） ===" -ForegroundColor Cyan
+$coreRequirements = Join-Path $PSScriptRoot "requirements.txt"
+if (-not (Invoke-Pip -Arguments @("install", "-r", $coreRequirements))) {
     Write-Host "主要套件安裝失敗，請檢查網路或 Python 版本。" -ForegroundColor Red
     exit 1
 }
 
 Write-Host ""
 Write-Host "=== 4. 安裝 PaddleOCR（掃描件備援，可選） ===" -ForegroundColor Cyan
-if (-not (Invoke-Pip -Arguments @("install", "paddlepaddle", "paddleocr") -Retries 2)) {
+$ocrRequirements = Join-Path $PSScriptRoot "requirements-ocr.txt"
+if (-not (Invoke-Pip -Arguments @("install", "-r", $ocrRequirements) -Retries 2)) {
     Write-Warning "PaddleOCR 安裝失敗。文字型 PDF 仍可正常處理，只有掃描件無法 OCR。"
 }
 

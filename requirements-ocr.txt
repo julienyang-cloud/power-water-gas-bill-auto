@@ -1,0 +1,4 @@
+# 選用：掃描件 OCR 備援（未安裝時程式會自動停用 OCR）
+# 安裝： .\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt
+paddleocr==3.7.0
+paddlepaddle==3.3.1

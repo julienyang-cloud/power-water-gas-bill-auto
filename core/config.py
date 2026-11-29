@@ -117,6 +117,8 @@ class Settings:
     min_year: int = 2026
     # 歸檔保留的文件種類：notice（通知單）/ receipt（繳費憑證）/ both（兩者）
     archive_doc_kind: str = "notice"
+    # 啟動時清除 temp_downloads 中超過此時數的 PDF（0 = 停用）
+    temp_max_age_hours: int = 24
 
 
 def _env(name: str) -> str:
@@ -228,6 +230,10 @@ def load_settings(
     if archive_doc_kind not in {"notice", "receipt", "both"}:
         archive_doc_kind = "notice"
 
+    temp_max_age_hours = _env_int("TEMP_MAX_AGE_HOURS", 24)
+    if temp_max_age_hours < 0:
+        temp_max_age_hours = 0
+
     settings = Settings(
         gmail_query=gmail_query,
         pdf_passwords=passwords,
@@ -244,5 +250,6 @@ def load_settings(
         ocr_min_chars=_env_int("OCR_MIN_CHARS", 50),
         min_year=effective_min_year,
         archive_doc_kind=archive_doc_kind,
+        temp_max_age_hours=temp_max_age_hours,
     )
     return settings
