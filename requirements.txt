@@ -1,17 +1,18 @@
-# 安裝： .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# 已在 Python 3.11.9 + Windows 11 驗證通過
-# 版本一律精確鎖定（==），避免供應鏈與重現性風險；完整相依請見 requirements.lock
+# Install: .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Verified on Python 3.11.9 + Windows 11.
+# All direct dependencies are pinned (==) for reproducibility and supply-chain safety.
+# See requirements.lock for the full transitive dependency set.
 
-# Google API / 試算表
+# Google API / Sheets
 google-api-python-client==2.202.0
 google-auth-oauthlib==1.5.0
 gspread==6.2.1
 python-dotenv==1.2.4
 
-# 金鑰管理（Windows 認證管理員 / Keyring）
+# Secret management (Windows Credential Manager / Keyring)
 keyring==25.7.0
 
-# PDF 解密與文字擷取
+# PDF decryption and text extraction
 pikepdf==10.18.2
 pdfplumber==0.11.11
 pymupdf==2.1
