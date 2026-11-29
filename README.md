@@ -105,17 +105,18 @@ https://docs.google.com/spreadsheets/d/【這段就是 GOOGLE_SHEET_ID】/edit
 .\set_password.cmd
 ```
 
-或指令設定：
+或直接執行 Python（同樣為互動式輸入）：
 
 ```powershell
-.\.venv\Scripts\python.exe set_password.py "身分證字號1,身分證字號2"
+.\.venv\Scripts\python.exe set_password.py
 ```
 
 - 密碼會加密存放於 Windows 系統憑證存放區，只有目前使用者帳號可讀取。
 - **預設為「新增」**：再次執行只會把新密碼加進去，不會覆蓋已儲存的密碼；重複者會自動略過。
-- 若要一次清空並重設，請加 `--replace`：`python set_password.py "密碼1,密碼2" --replace`。
+- 若要一次清空並重設，請加 `--replace`：`python set_password.py --replace`（仍為互動式輸入）。
 - 設定後，`.env` 中的 `PDF_PASSWORDS` 即可刪除或留空。
 - 可用 `python set_password.py --show` 檢查設定狀態（會自動遮罩）。
+- 基於安全，程式**不接受**把密碼直接寫在命令列參數，避免密碼留在 PowerShell/CMD 歷史或行程清單。
 
 ### 2. `.env`
 
@@ -383,6 +384,8 @@ A：日誌中的用戶編號只顯示前 4 碼，地址不會寫入日誌；完�
 
 - `.env`、`credentials.json`、`token.json`、`config/properties.json`、`test_samples/`、`logs/`、`temp_downloads/` 均已列入 `.gitignore`。
 - PDF 解密密碼存放於 Windows 認證管理員（Keyring），程式與日誌**不會印出明文密碼**，只顯示「使用第 N 組密碼」。
+- `credentials.json`／`token.json` 會自動限縮為僅目前 Windows 使用者可讀寫（`icacls`）；仍請勿提交或分享。
+- 日誌會過濾參數中的換行與控制字元，避免帳單內容偽造日誌行。
 - 日誌中的用戶編號會遮罩（僅保留前 4 碼），完整地址不寫入日誌。
 - 解密後的 PDF 暫存在 `temp_downloads/`，**每次執行結束（不論成功或失敗）都會刪除**；僅在加上 `--keep-temp` 時保留。程式啟動時另會清除超過 `TEMP_MAX_AGE_HOURS`（預設 24 小時）的殘留 PDF。
 - 歸檔目錄與暫存目錄會包含解密後的帳單（含地址、用戶號碼、金額）。程式不加密這些檔案以維持可直接開啟，請將 `OUTPUT_BASE_DIR` 與 `temp_downloads/` 放在受 **BitLocker / EFS** 保護的磁碟區，並限制 Windows 帳戶權限。

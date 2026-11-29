@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import sys
 import unicodedata
 from datetime import datetime
@@ -26,11 +27,37 @@ class ConsoleFormatter(logging.Formatter):
         return msg
 
 
+_LOG_UNSAFE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def _sanitize_log_value(value: Any) -> Any:
+    """移除日誌參數中的換行與控制字元，避免日誌注入（偽造日誌行）。"""
+    if not isinstance(value, str):
+        return value
+    cleaned = _LOG_UNSAFE.sub("", value)
+    return cleaned.replace("\r", "\\r").replace("\n", "\\n")
+
+
+class LogInjectionFilter(logging.Filter):
+    """只淨化 %s 參數，保留格式字串中刻意安排的換行。"""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if isinstance(record.args, dict):
+            record.args = {
+                key: _sanitize_log_value(val) for key, val in record.args.items()
+            }
+        elif record.args:
+            record.args = tuple(_sanitize_log_value(val) for val in record.args)
+        return True
+
+
 def setup_logger(log_dir: Path, verbose: bool = True) -> logging.Logger:
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
 
     logger = logging.getLogger(LOGGER_NAME)
+    if not any(isinstance(f, LogInjectionFilter) for f in logger.filters):
+        logger.addFilter(LogInjectionFilter())
     if logger.handlers:
         return logger
 

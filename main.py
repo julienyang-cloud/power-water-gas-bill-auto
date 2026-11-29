@@ -188,10 +188,8 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--debug", action="store_true", help="發生錯誤時印出完整 traceback")
     parser.add_argument(
         "--set-password",
-        metavar="PWD",
-        nargs="?",
-        const="",
-        help="新增 PDF 解密密碼至 Windows 認證管理員 (Keyring)，不會覆蓋原有密碼",
+        action="store_true",
+        help="互動式新增 PDF 解密密碼至 Windows 認證管理員 (Keyring)，不會覆蓋原有密碼",
     )
     parser.add_argument(
         "--replace-password",
@@ -354,13 +352,11 @@ def handle_keyring_cli(args) -> int | None:
             print("Windows Keyring 目前未儲存任何密碼。")
         return 0
 
-    if args.set_password is not None:
-        val = args.set_password
-        if not val:
-            import getpass
+    if args.set_password:
+        import getpass
 
-            print("請輸入 PDF 解密密碼（多組以逗號分隔）：")
-            val = getpass.getpass("密碼：").strip()
+        print("請輸入 PDF 解密密碼（多組以逗號分隔）：")
+        val = getpass.getpass("密碼：").strip()
         if val:
             set_keyring_passwords(val, append=not args.replace_password)
             print("✓ 密碼已新增至 Windows 認證管理員 (Keyring)。")

@@ -90,6 +90,14 @@ def build_archive_path(
     return folder / filename
 
 
+def _assert_within_base(base_dir: Path, target: Path) -> None:
+    """確保目標路徑正規化後仍位於歸檔根目錄內（防路徑遍歷）。"""
+    base = Path(base_dir).resolve()
+    resolved = Path(target).resolve()
+    if not resolved.is_relative_to(base):
+        raise ValueError(f"歸檔路徑超出允許的根目錄：{resolved}")
+
+
 def _unique_path(target: Path) -> Path:
     """檔名已存在時依序加上 _2、_3…"""
     if not target.exists():
@@ -139,6 +147,8 @@ def archive_pdf(
         raise FileNotFoundError(f"要歸檔的檔案不存在：{source}")
 
     target = build_archive_path(base_dir, folder_name, period, bill_type)
+    # 先確認路徑未跳脫根目錄，再建立資料夾
+    _assert_within_base(base_dir, target)
     target.parent.mkdir(parents=True, exist_ok=True)
 
     if target.exists():

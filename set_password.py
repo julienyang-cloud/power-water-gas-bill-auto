@@ -2,15 +2,19 @@
 """將 PDF 密碼安全儲存於 Windows 認證管理員 (Keyring)。
 
 使用方式：
-    python set_password.py                    # 互動式逐組輸入或貼上
-    python set_password.py "A123,B456"        # 直接帶入多組密碼
-    python set_password.py --show            # 檢查目前是否已設定（遮罩顯示）
-    python set_password.py --clear           # 刪除已儲存的密碼
+    python set_password.py            # 互動式逐組輸入或貼上（不會回顯）
+    python set_password.py --replace  # 互動式輸入，並覆寫全部密碼
+    python set_password.py --show     # 檢查目前是否已設定（遮罩顯示）
+    python set_password.py --clear    # 刪除已儲存的密碼
+
+基於安全，本程式不接受以命令列參數傳入密碼，避免密碼留在
+PowerShell/CMD 歷史紀錄或行程清單中。
 """
 
 from __future__ import annotations
 
 import argparse
+import getpass
 import re
 import sys
 
@@ -51,7 +55,7 @@ def interactive_collect() -> list[str]:
             else f"請輸入第 {index} 組密碼（已完成請直接按 Enter）："
         )
         try:
-            raw = input(prompt).strip()
+            raw = getpass.getpass(prompt).strip()
         except (KeyboardInterrupt, EOFError):
             print("\n已取消設定。")
             return []
@@ -87,7 +91,6 @@ def main(argv: list[str] | None = None) -> int:
         pass
 
     parser = argparse.ArgumentParser(description="設定 PDF 解密密碼至 Windows 認證管理員")
-    parser.add_argument("password", nargs="?", default=None, help="密碼（多組以逗號或空格分隔）")
     parser.add_argument("--show", action="store_true", help="查看目前設定狀態")
     parser.add_argument("--clear", action="store_true", help="清除目前儲存的密碼")
     parser.add_argument(
@@ -114,10 +117,8 @@ def main(argv: list[str] | None = None) -> int:
             print("未找到已設定的密碼或清除失敗。")
         return 0
 
-    if args.password:
-        passwords = parse_passwords(args.password)
-    else:
-        passwords = interactive_collect()
+    # 一律使用互動式輸入，避免密碼出現在命令列歷史或行程清單
+    passwords = interactive_collect()
 
     if not passwords:
         return 1

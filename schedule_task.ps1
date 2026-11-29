@@ -27,9 +27,18 @@ function Register-BiMonthlyTask {
     param([int]$DayOfMonth, [string]$StartTime)
     Write-Host "正在設定「每兩個月自動整理」排程（每月 $DayOfMonth 號 $StartTime，間隔 2 個月）..." -ForegroundColor Yellow
     
-    # 使用 schtasks.exe 建立每兩個月執行的排程
-    $cmd = "schtasks /Create /F /TN `"$TaskName`" /TR `"`"$BatchPath`"`" /SC MONTHLY /MO 2 /D $DayOfMonth /ST $StartTime"
-    Invoke-Expression $cmd
+    # 使用 schtasks.exe 建立每兩個月執行的排程（陣列傳參，避免 Invoke-Expression）
+    $taskRun = '"' + $BatchPath + '"'
+    $schtasksArgs = @(
+        "/Create", "/F",
+        "/TN", $TaskName,
+        "/TR", $taskRun,
+        "/SC", "MONTHLY",
+        "/MO", "2",
+        "/D", "$DayOfMonth",
+        "/ST", $StartTime
+    )
+    & schtasks.exe @schtasksArgs
     
     if ($LASTEXITCODE -eq 0) {
         Write-Host ""
@@ -48,8 +57,16 @@ function Register-MonthlyTask {
     Write-Host "正在設定「每月自動整理」排程（每月 $DayOfMonth 號 $StartTime）..." -ForegroundColor Yellow
     Write-Host "說明：台灣水電單雙月出帳不同，每月檢查可自動整理到期的雙月帳單。" -ForegroundColor Gray
     
-    $cmd = "schtasks /Create /F /TN `"$TaskName`" /TR `"`"$BatchPath`"`" /SC MONTHLY /D $DayOfMonth /ST $StartTime"
-    Invoke-Expression $cmd
+    $taskRun = '"' + $BatchPath + '"'
+    $schtasksArgs = @(
+        "/Create", "/F",
+        "/TN", $TaskName,
+        "/TR", $taskRun,
+        "/SC", "MONTHLY",
+        "/D", "$DayOfMonth",
+        "/ST", $StartTime
+    )
+    & schtasks.exe @schtasksArgs
     
     if ($LASTEXITCODE -eq 0) {
         Write-Host ""

@@ -37,6 +37,12 @@
 - 程式預設不加密歸檔檔案，以維持可直接開啟；請務必將這兩個目錄放在受 **BitLocker**（或 EFS）保護的磁碟區，並限制 Windows 帳戶權限。
 - 暫存 PDF 於每次執行結束後刪除（`--keep-temp` 除外）；程式啟動時另會清除超過 `TEMP_MAX_AGE_HOURS`（預設 24 小時）的殘留檔。
 
+## 憑證與日誌
+
+- `credentials.json`、`token.json` 於程式啟動／授權後，會以 `icacls`（Windows）或 `chmod 600`（POSIX）限縮為僅目前使用者可讀寫。
+- 基於安全，`set_password.py` 與 `main.py --set-password` 一律採互動式輸入，**不接受命令列密碼**，避免密碼留在 shell 歷史或行程清單。
+- 日誌參數會移除 `\r`、`\n` 與控制字元，降低日誌注入（偽造日誌行）風險。
+
 ## 使用提醒
 
 - 請勿將 `.env`、`credentials.json`、`token.json`、`config/properties.json` 提交到任何 repo。
