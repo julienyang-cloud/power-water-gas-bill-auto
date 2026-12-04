@@ -15,4 +15,4 @@ keyring==25.7.0
 # PDF decryption and text extraction
 pikepdf==10.18.2
 pdfplumber==0.11.11
-pymupdf==2.1
+pymupdf==2.2
