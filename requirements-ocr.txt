@@ -1,4 +1,4 @@
 # Optional: OCR fallback for scanned PDFs (the app disables OCR automatically if absent).
 # Install: .\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt
-paddleocr==3.7.0
+paddleocr==3.8.0
 paddlepaddle==3.3.1
