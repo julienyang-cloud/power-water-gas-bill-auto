@@ -49,18 +49,17 @@ Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt   # 可選，掃描件才需要
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt -c requirements.lock
+.\.venv\Scripts\python.exe -m pip install -r requirements-ocr.txt -c requirements.lock   # 可選，掃描件才需要
 ```
 
-所有版本均以 `==` 精確鎖定；`requirements.lock` 另含完整 transitive 相依，供需要完全可重現的環境使用：
+所有版本均以 `==` 精確鎖定；安裝時以 `requirements.lock` 作為 constraints 鎖定 transitive 相依（OCR 仍為選用）。需要完全可重現（含 OCR 套件）時可直接安裝 lock：
 
 ```powershell
 .\.venv\Scripts\python.exe -m pip install -r requirements.lock
 ```
 
-GitHub Actions 每次 push／PR 及每週會執行 `pip-audit` 弱點掃描（`.github/workflows/security-audit.yml`）。
+GitHub Actions 每次 push／PR 及每週會對 `requirements.lock` 執行 `pip-audit` 弱點掃描（`.github/workflows/security-audit.yml`，actions 已以 SHA 釘版）。Dependabot 更新直接版本後，請重新產生 lock（`pip freeze > requirements.lock`，保留檔頭註解）。
 
 ---
 
@@ -123,8 +122,8 @@ https://docs.google.com/spreadsheets/d/【這段就是 GOOGLE_SHEET_ID】/edit
 複製 `.env.example` 為 `.env`：
 
 ```ini
-GMAIL_QUERY=(subject:"新竹瓦斯_代繳通知單" OR subject:"台電ebill_電費通知" OR subject:"台灣自來水公司_帳單通知") has:attachment filename:pdf -label:已處理_已歸檔
-PDF_PASSWORDS=                 # 若已使用 set_password.cmd 設定 Keyring，此處請留空
+GMAIL_QUERY=((from:(taipower.com.tw OR water.gov.tw OR hsinchugas.com)) has:attachment filename:pdf -label:已處理_已歸檔
+PDF_PASSWORDS=                 # 若已使用 set_password.cmd 設定 Keyring，此處請留空（明文備援會觸發啟動警告）
 OUTPUT_BASE_DIR=C:/Bills_Archive
 GOOGLE_SHEET_ID=你的試算表ID
 MIN_BILL_YEAR=2026             # 帳單起始年份篩選（預設 2026 年，2026 年以前將略過）
@@ -369,24 +368,26 @@ A：在 `config/properties.json` 加入更長的地址片段或完整用戶號�
 A：不會。內容相同的 PDF 會自動略過，每期也只保留一份通知單。失敗的信件不會貼標籤，下次會重試。
 
 **Q：以前的測試執行留下了很多 `_2`、`_3` 檔，要怎麼清？**
-A：執行一次性清理程式，它會逐一比對 PDF 標題，每期只保留通知單並刪除其餘重複檔（被其他程式開啟的檔案會跳過，關掉後再執行一次即可）：
+A：清理程式預設為 dry-run，只預覽不刪除；確認無誤後加 `--apply` 才會真的刪除重複檔（被其他程式開啟的檔案會跳過）：
 
 ```powershell
-.\.venv\Scripts\python.exe cleanup_archive_duplicates.py
+.\.venv\Scripts\python.exe cleanup_archive_duplicates.py            # 預覽
+.\.venv\Scripts\python.exe cleanup_archive_duplicates.py --apply    # 執行
 ```
 
 **Q：地址或帳號會被寫進日誌嗎？**
-A：日誌中的用戶編號只顯示前 4 碼，地址不會寫入日誌；完整資料只寫進你私有的 Google Sheet 與本機 PDF。
+A：日誌中的用戶編號只顯示前 4 碼；分類命中只記數量、歸檔只記檔名、試算表 ID 只記末 4 碼，不寫地址、比對關鍵字原文或完整帳號。完整資料只寫進你私有的 Google Sheet 與本機 PDF。日誌預設保留 60 天（`LOG_RETENTION_DAYS`）。
 
 ---
 
 ## 安全性
 
 - `.env`、`credentials.json`、`token.json`、`config/properties.json`、`test_samples/`、`logs/`、`temp_downloads/` 均已列入 `.gitignore`。
-- PDF 解密密碼存放於 Windows 認證管理員（Keyring），程式與日誌**不會印出明文密碼**，只顯示「使用第 N 組密碼」。
-- `credentials.json`／`token.json` 會自動限縮為僅目前 Windows 使用者可讀寫（`icacls`）；仍請勿提交或分享。
-- 日誌會過濾參數中的換行與控制字元，避免帳單內容偽造日誌行。
-- 日誌中的用戶編號會遮罩（僅保留前 4 碼），完整地址不寫入日誌。
+- PDF 解密密碼存放於 Windows 認證管理員（Keyring），程式與日誌**不會印出明文密碼**，只顯示「使用第 N 組密碼」。若 Keyring 沒有密碼而改用 `.env` 明文備援，啟動時會警告。
+- `.env`、`credentials.json`、`token.json`、`config/properties.json` 每次載入都會限縮為僅目前 Windows 使用者可讀寫（`icacls`）；仍請勿提交或分享。
+- Gmail 只認證寄件域名，附件須通過大小上限與 `%PDF-` 標頭驗證；PDF 超過頁數上限（`MAX_PDF_PAGES`）會略過，避免異常檔案耗盡資源。
+- 日誌會過濾參數中的換行與控制字元，避免帳單內容偽造日誌行；並遮罩用戶編號/物件名稱/試算表 ID，啟動時清除超過保留天數（預設 60 天）的舊日誌。
+- 寫入 Google Sheet 採 RAW 模式並防護公式注入（`=,+,-,@` 開頭文字會被中和）。
 - 解密後的 PDF 暫存在 `temp_downloads/`，**每次執行結束（不論成功或失敗）都會刪除**；僅在加上 `--keep-temp` 時保留。程式啟動時另會清除超過 `TEMP_MAX_AGE_HOURS`（預設 24 小時）的殘留 PDF。
 - 歸檔目錄與暫存目錄會包含解密後的帳單（含地址、用戶號碼、金額）。程式不加密這些檔案以維持可直接開啟，請將 `OUTPUT_BASE_DIR` 與 `temp_downloads/` 放在受 **BitLocker / EFS** 保護的磁碟區，並限制 Windows 帳戶權限。
 - 程式不會上傳 PDF 內容到任何第三方服務；OCR 在本機執行。

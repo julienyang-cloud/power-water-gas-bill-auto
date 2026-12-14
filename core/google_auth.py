@@ -5,45 +5,14 @@ from __future__ import annotations
 import json
 import logging
 import os
-import subprocess
 from pathlib import Path
 
-from core.config import SCOPES, Settings
+from core.config import SCOPES, Settings, restrict_file_permissions
 
 logger = logging.getLogger("bills")
 
-
-def _restrict_file_permissions(path) -> None:
-    """將憑證檔限制為僅目前使用者可讀寫。
-
-    Windows 使用 icacls 移除繼承並只授權目前使用者；POSIX 使用 chmod 600。
-    """
-    path = Path(path)
-    if not path.exists():
-        return
-
-    if os.name == "nt":
-        user = os.environ.get("USERNAME")
-        if not user:
-            return
-        domain = os.environ.get("USERDOMAIN")
-        principal = f"{domain}\\{user}" if domain else user
-        try:
-            result = subprocess.run(
-                ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:F"],
-                check=False,
-                capture_output=True,
-                text=True,
-            )
-            if result.returncode != 0:
-                logger.warning("無法限縮 %s 的檔案權限（icacls exit %d）", path.name, result.returncode)
-        except OSError as exc:
-            logger.warning("無法限縮 %s 的檔案權限：%s", path.name, exc)
-    else:
-        try:
-            os.chmod(path, 0o600)
-        except OSError as exc:
-            logger.warning("無法限縮 %s 的檔案權限：%s", path.name, exc)
+# 向後相容別名（權限邏輯已集中至 core.config）
+_restrict_file_permissions = restrict_file_permissions
 
 
 def _stored_scopes(token_file) -> set[str]:
@@ -69,8 +38,10 @@ def get_credentials(settings: Settings):
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
 
-    # credentials.json 含 client secret，先限縮為僅目前使用者可讀
+    # credentials.json / token.json 每次載入都限縮為僅目前使用者可讀
+    #（不限於重新授權寫檔時，否則舊 token 會維持繼承的寬鬆權限）
     _restrict_file_permissions(settings.credentials_file)
+    _restrict_file_permissions(settings.token_file)
 
     credentials = None
     stored_scopes = _stored_scopes(settings.token_file) if settings.token_file.exists() else set()
@@ -112,7 +83,19 @@ def get_credentials(settings: Settings):
     )
     credentials = flow.run_local_server(port=0, open_browser=True)
 
-    settings.token_file.write_text(credentials.to_json(), encoding="utf-8")
-    _restrict_file_permissions(settings.token_file)
+    # 原子寫入：先寫同目錄暫存檔並限縮權限，再 os.replace，避免截斷中斷造成 token 損毀
+    token_path = Path(settings.token_file)
+    tmp_path = token_path.with_name(token_path.name + ".tmp")
+    try:
+        tmp_path.write_text(credentials.to_json(), encoding="utf-8")
+        _restrict_file_permissions(tmp_path)
+        os.replace(tmp_path, token_path)
+    finally:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except OSError:
+            pass
+    _restrict_file_permissions(token_path)
     logger.info("授權完成，token 已儲存：%s", settings.token_file)
     return credentials

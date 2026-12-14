@@ -15,20 +15,17 @@ jobs:
   pip-audit:
     runs-on: ubuntu-latest
     steps:
+      # actions/setup-python v5.3.0 / actions/checkout v4.2.2（以完整 SHA 釘版，避免標籤漂移）
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@0b93645e9fea7318ecaed2b359559ac225c90a2b # v5.3.0
         with:
           python-version: "3.11"
 
       - name: Install pip-audit
-        run: python -m pip install --upgrade pip pip-audit
+        run: python -m pip install pip-audit==2.10.1
 
-      - name: Audit core dependencies
-        run: pip-audit -r requirements.txt
-
-      - name: Audit OCR dependencies (optional)
-        continue-on-error: true
-        run: pip-audit -r requirements-ocr.txt
+      - name: Audit locked dependencies (full transitive set)
+        run: pip-audit -r requirements.lock

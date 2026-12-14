@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import time
 import unicodedata
 from datetime import datetime
 from pathlib import Path
@@ -51,7 +52,32 @@ class LogInjectionFilter(logging.Filter):
         return True
 
 
-def setup_logger(log_dir: Path, verbose: bool = True) -> logging.Logger:
+def purge_old_logs(log_dir: Path, retention_days: int, log: logging.Logger) -> int:
+    """刪除超過保留天數的 .log 檔（retention_days <= 0 時停用）。
+
+    日誌可能含物件名稱/歸檔路徑等識別資訊，避免無限期累積（與暫存 PDF 清除邏輯一致）。
+    """
+    if retention_days <= 0:
+        return 0
+
+    cutoff = time.time() - retention_days * 86400
+    removed = 0
+    for path in Path(log_dir).glob("*.log"):
+        try:
+            if path.is_file() and path.stat().st_mtime < cutoff:
+                path.unlink()
+                removed += 1
+        except OSError as exc:
+            log.warning("無法清除過期日誌 %s：%s", path.name, exc)
+
+    if removed:
+        log.info("已清除 %d 份過期日誌（超過 %d 天）", removed, retention_days)
+    return removed
+
+
+def setup_logger(
+    log_dir: Path, verbose: bool = True, retention_days: int = 60
+) -> logging.Logger:
     log_dir = Path(log_dir)
     log_dir.mkdir(parents=True, exist_ok=True)
 
@@ -79,6 +105,8 @@ def setup_logger(log_dir: Path, verbose: bool = True) -> logging.Logger:
     file_handler.setLevel(logging.DEBUG)
     file_handler.setFormatter(file_formatter)
     logger.addHandler(file_handler)
+
+    purge_old_logs(log_dir, retention_days, logger)
 
     logger.propagate = False
     return logger

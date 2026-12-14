@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +15,42 @@ from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT_ROOT / ".env")
+
+logger = logging.getLogger("bills")
+
+
+def restrict_file_permissions(path) -> None:
+    """將機敏檔案限制為僅目前使用者可讀寫。
+
+    Windows 使用 icacls 移除繼承並只授權目前使用者；POSIX 使用 chmod 600。
+    失敗僅警告，不中斷主流程。
+    """
+    path = Path(path)
+    if not path.exists():
+        return
+
+    if os.name == "nt":
+        user = os.environ.get("USERNAME")
+        if not user:
+            return
+        domain = os.environ.get("USERDOMAIN")
+        principal = f"{domain}\\{user}" if domain else user
+        try:
+            result = subprocess.run(
+                ["icacls", str(path), "/inheritance:r", "/grant:r", f"{principal}:F"],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            if result.returncode != 0:
+                logger.warning("無法限縮 %s 的檔案權限（icacls exit %d）", path.name, result.returncode)
+        except OSError as exc:
+            logger.warning("無法限縮 %s 的檔案權限：%s", path.name, exc)
+    else:
+        try:
+            os.chmod(path, 0o600)
+        except OSError as exc:
+            logger.warning("無法限縮 %s 的檔案權限：%s", path.name, exc)
 
 # Google Sheet 欄位順序（8 欄：移除用戶編號與帳單地址）
 SHEET_HEADERS = [
@@ -51,8 +90,9 @@ def get_keyring_passwords() -> list[str]:
                 if p.strip()
             ]
             return parts
-    except Exception:
-        pass
+    except Exception as exc:
+        # 不再靜默吞例外：讓使用者知道 Keyring 不可用而改用備援來源
+        print(f"[警告] 讀取 Windows Keyring 失敗，將改用其他密碼來源：{exc}", file=sys.stderr)
     return []
 
 
@@ -119,6 +159,12 @@ class Settings:
     archive_doc_kind: str = "notice"
     # 啟動時清除 temp_downloads 中超過此時數的 PDF（0 = 停用）
     temp_max_age_hours: int = 24
+    # 下載附件與 PDF 解析的資源上限（防惡意/異常 PDF 資源耗盡）
+    max_attachment_mb: int = 25
+    max_pdf_pages: int = 20
+    max_attachments_per_message: int = 10
+    # 日誌保留天數（0 = 不清理）
+    log_retention_days: int = 60
 
 
 def _env(name: str) -> str:
@@ -217,6 +263,11 @@ def load_settings(
         ]
         if passwords:
             password_source = ".env"
+            print(
+                f"[警告] 目前使用 .env 的 PDF_PASSWORDS 明文備援（已載入 {len(passwords)} 組）。"
+                "建議改用 Windows Keyring：執行 .\\set_password.cmd",
+                file=sys.stderr,
+            )
         else:
             password_source = "未設定"
 
@@ -234,16 +285,32 @@ def load_settings(
     if temp_max_age_hours < 0:
         temp_max_age_hours = 0
 
+    max_attachment_mb = max(1, _env_int("MAX_ATTACHMENT_MB", 25))
+    max_pdf_pages = max(1, _env_int("MAX_PDF_PAGES", 20))
+    max_attachments_per_message = max(1, _env_int("MAX_ATTACHMENTS_PER_MESSAGE", 10))
+    log_retention_days = _env_int("LOG_RETENTION_DAYS", 60)
+    if log_retention_days < 0:
+        log_retention_days = 0
+
+    credentials_path = _env_path("GOOGLE_CREDENTIALS_FILE", PROJECT_ROOT / "credentials.json")
+    token_path = _env_path("GOOGLE_TOKEN_FILE", PROJECT_ROOT / "token.json")
+    temp_path = _env_path("TEMP_DOWNLOAD_DIR", PROJECT_ROOT / "temp_downloads")
+    log_path = _env_path("LOG_DIR", PROJECT_ROOT / "logs")
+
+    # 機敏檔案每次載入都限縮權限（不僅 credentials，token/.env/properties 亦同）
+    for sensitive_path in (PROJECT_ROOT / ".env", properties_path, credentials_path, token_path):
+        restrict_file_permissions(sensitive_path)
+
     settings = Settings(
         gmail_query=gmail_query,
         pdf_passwords=passwords,
         password_source=password_source,
         output_base_dir=Path(output_raw).expanduser() if output_raw else Path("D:/Bills_Archive"),
         google_sheet_id=google_sheet_id,
-        credentials_file=_env_path("GOOGLE_CREDENTIALS_FILE", PROJECT_ROOT / "credentials.json"),
-        token_file=_env_path("GOOGLE_TOKEN_FILE", PROJECT_ROOT / "token.json"),
-        temp_dir=_env_path("TEMP_DOWNLOAD_DIR", PROJECT_ROOT / "temp_downloads"),
-        log_dir=_env_path("LOG_DIR", PROJECT_ROOT / "logs"),
+        credentials_file=credentials_path,
+        token_file=token_path,
+        temp_dir=temp_path,
+        log_dir=log_path,
         properties_file=properties_path,
         properties=properties,
         label_name=_env("PROCESSED_LABEL") or DEFAULT_LABEL,
@@ -251,5 +318,9 @@ def load_settings(
         min_year=effective_min_year,
         archive_doc_kind=archive_doc_kind,
         temp_max_age_hours=temp_max_age_hours,
+        max_attachment_mb=max_attachment_mb,
+        max_pdf_pages=max_pdf_pages,
+        max_attachments_per_message=max_attachments_per_message,
+        log_retention_days=log_retention_days,
     )
     return settings

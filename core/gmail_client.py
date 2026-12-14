@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import logging
 from pathlib import Path
 
@@ -14,11 +15,20 @@ logger = logging.getLogger("bills")
 
 
 class GmailClient:
-    def __init__(self, credentials, label_name: str):
+    def __init__(
+        self,
+        credentials,
+        label_name: str,
+        *,
+        max_attachment_bytes: int = 25 * 1024 * 1024,
+        max_attachments_per_message: int = 10,
+    ):
         self.service = build(
             "gmail", "v1", credentials=credentials, cache_discovery=False
         )
         self.label_name = label_name
+        self.max_attachment_bytes = max(1, int(max_attachment_bytes))
+        self.max_attachments_per_message = max(1, int(max_attachments_per_message))
         self._label_id: str | None = None
 
     # ------------------------------------------------------------------
@@ -114,6 +124,14 @@ class GmailClient:
             if not filename.lower().endswith(".pdf"):
                 continue
 
+            if len(paths) >= self.max_attachments_per_message:
+                logger.warning(
+                    "附件數量超過上限（%d），略過其餘附件：%s",
+                    self.max_attachments_per_message,
+                    filename,
+                )
+                break
+
             if attachment_id:
                 # 大型附件：內容需另外呼叫 attachments().get() 取得
                 dedupe_key = attachment_id
@@ -127,7 +145,11 @@ class GmailClient:
                     .get(userId="me", messageId=message_id, id=attachment_id)
                     .execute()
                 )
-                raw = base64.urlsafe_b64decode(attachment.get("data", ""))
+                try:
+                    raw = base64.urlsafe_b64decode(attachment.get("data", ""))
+                except (binascii.Error, ValueError) as exc:
+                    logger.warning("附件「%s」Base64 解碼失敗，略過：%s", filename, exc)
+                    continue
             else:
                 # 小型附件：內容直接內嵌在 body.data（沒有 attachmentId）
                 data = body.get("data")
@@ -137,10 +159,27 @@ class GmailClient:
                 if dedupe_key in seen:
                     continue
                 seen.add(dedupe_key)
-                raw = base64.urlsafe_b64decode(data)
+                try:
+                    raw = base64.urlsafe_b64decode(data)
+                except (binascii.Error, ValueError) as exc:
+                    logger.warning("附件「%s」Base64 解碼失敗，略過：%s", filename, exc)
+                    continue
 
             if not raw:
                 logger.warning("附件「%s」解碼後為空，略過。", filename)
+                continue
+
+            # 資源與格式驗證：大小上限 + PDF 魔術字（檔名不可信）
+            if len(raw) > self.max_attachment_bytes:
+                logger.warning(
+                    "附件「%s」大小 %d bytes 超過上限 %d，略過。",
+                    filename,
+                    len(raw),
+                    self.max_attachment_bytes,
+                )
+                continue
+            if not raw.startswith(b"%PDF-"):
+                logger.warning("附件「%s」內容並非 PDF（缺少 %%PDF- 標頭），略過。", filename)
                 continue
 
             target = dest_dir / f"{message_id}_{index}_{safe_filename(filename)}"

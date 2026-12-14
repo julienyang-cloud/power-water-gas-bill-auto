@@ -39,9 +39,12 @@
 
 ## 憑證與日誌
 
-- `credentials.json`、`token.json` 於程式啟動／授權後，會以 `icacls`（Windows）或 `chmod 600`（POSIX）限縮為僅目前使用者可讀寫。
-- 基於安全，`set_password.py` 與 `main.py --set-password` 一律採互動式輸入，**不接受命令列密碼**，避免密碼留在 shell 歷史或行程清單。
-- 日誌參數會移除 `\r`、`\n` 與控制字元，降低日誌注入（偽造日誌行）風險。
+- `.env`、`credentials.json`、`token.json`、`config/properties.json` 每次載入均以 `icacls`（Windows）或 `chmod 600`（POSIX）限縮為僅目前使用者可讀寫；`token.json` 以原子方式（暫存+replace）寫入。
+- 基於安全，`set_password.py` 與 `main.py --set-password` 一律採互動式輸入，**不接受命令列密碼**，避免密碼留在 shell 歷史或行程清單。若 Keyring 無密碼而回退到 `.env` 的 `PDF_PASSWORDS`，啟動時會印警告。
+- Gmail 僅接受認證寄件域名；附件須通過大小上限與 `%PDF-` 驗證，頁數上限內的 PDF 才進入解析（資源耗盡防護）。
+- 日誌參數會移除 `\r`、`\n` 與控制字元，降低日誌注入（偽造日誌行）風險；用戶編號/物件名稱/試算表 ID 均遮罩，日誌預設保留 60 天後清除。
+- 程式同時只允許一個實例執行（避免排程與手動執行並行造成競態），寫入試算表使用 RAW 並中和公式注入前綴。
+- `cleanup_archive_duplicates.py` 預設為 dry-run，須加 `--apply` 才會刪除檔案。
 
 ## 使用提醒
 

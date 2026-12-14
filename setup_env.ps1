@@ -66,15 +66,12 @@ function Invoke-Pip {
     return $false
 }
 
-if (-not (Invoke-Pip -Arguments @("install", "--upgrade", "pip"))) {
-    Write-Host "pip 升級失敗。" -ForegroundColor Red
-    exit 1
-}
-
+# 不升級 pip：使用 venv 內附版本，避免未釘版的供應鏈漂移
 Write-Host ""
-Write-Host "=== 3. 安裝主要套件（requirements.txt，版本已鎖定） ===" -ForegroundColor Cyan
+Write-Host "=== 3. 安裝主要套件（requirements.txt + lock constraints） ===" -ForegroundColor Cyan
 $coreRequirements = Join-Path $PSScriptRoot "requirements.txt"
-if (-not (Invoke-Pip -Arguments @("install", "-r", $coreRequirements))) {
+$lockFile = Join-Path $PSScriptRoot "requirements.lock"
+if (-not (Invoke-Pip -Arguments @("install", "-r", $coreRequirements, "-c", $lockFile))) {
     Write-Host "主要套件安裝失敗，請檢查網路或 Python 版本。" -ForegroundColor Red
     exit 1
 }
@@ -82,7 +79,7 @@ if (-not (Invoke-Pip -Arguments @("install", "-r", $coreRequirements))) {
 Write-Host ""
 Write-Host "=== 4. 安裝 PaddleOCR（掃描件備援，可選） ===" -ForegroundColor Cyan
 $ocrRequirements = Join-Path $PSScriptRoot "requirements-ocr.txt"
-if (-not (Invoke-Pip -Arguments @("install", "-r", $ocrRequirements) -Retries 2)) {
+if (-not (Invoke-Pip -Arguments @("install", "-r", $ocrRequirements, "-c", $lockFile) -Retries 2)) {
     Write-Warning "PaddleOCR 安裝失敗。文字型 PDF 仍可正常處理，只有掃描件無法 OCR。"
 }
 

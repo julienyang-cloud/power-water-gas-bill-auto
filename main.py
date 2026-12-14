@@ -13,7 +13,9 @@ Step 7  加上「已處理_已歸檔」標籤並清除暫存檔（含失敗案�
 from __future__ import annotations
 
 import argparse
+import os
 import re
+import secrets
 import sys
 import time
 import traceback
@@ -84,6 +86,36 @@ def purge_stale_temp_files(temp_dir: Path, max_age_hours: int, logger) -> int:
     if removed:
         logger.info("已清除 %d 份過期暫存 PDF（超過 %d 小時）", removed, max_age_hours)
     return removed
+
+
+_INSTANCE_LOCK_HANDLE = None
+
+
+def _acquire_single_instance_lock(temp_dir: Path) -> bool:
+    """取得單一實例鎖，避免手動與排程並行造成暫存/歸檔競態。
+
+    鎖定 handle 保存在全域，程序結束時由 OS 自動釋放。
+    """
+    global _INSTANCE_LOCK_HANDLE
+    lock_path = Path(temp_dir) / ".bill_automation.lock"
+    try:
+        handle = open(lock_path, "a+", encoding="utf-8")
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        try:
+            handle.close()  # type: ignore[name-defined]
+        except Exception:
+            pass
+        return False
+    _INSTANCE_LOCK_HANDLE = handle
+    return True
 
 
 def check_bill_year(
@@ -216,11 +248,18 @@ def process_pdf(
     enable_ocr: bool,
     min_year: int = 2026,
     exact_year: int | None = None,
+    decrypted_path: Path | None = None,
 ) -> ProcessOutcome:
     """處理單一 PDF：解密 → 擷取 → 解析 → 年份檢查 → 分類 → 歸檔 → 寫表。"""
-    decrypted = pdf_path.with_name(f"dec_{pdf_path.name}")
+    decrypted = (
+        Path(decrypted_path)
+        if decrypted_path is not None
+        else pdf_path.with_name(f"dec_{secrets.token_hex(4)}_{pdf_path.name}")
+    )
 
-    decrypt_result = decrypt_pdf(pdf_path, decrypted, settings.pdf_passwords)
+    decrypt_result = decrypt_pdf(
+        pdf_path, decrypted, settings.pdf_passwords, max_pages=settings.max_pdf_pages
+    )
     if not decrypt_result.ok:
         logger.info("  ├─ [解密] ✗ %s", decrypt_result.message)
         raise ProcessingError(decrypt_result.message)
@@ -230,6 +269,7 @@ def process_pdf(
         decrypted,
         enable_ocr=enable_ocr,
         min_chars=settings.ocr_min_chars,
+        max_pages=settings.max_pdf_pages,
     )
     if not extraction.text.strip():
         logger.info("  ├─ [擷取] ✗ 沒有可擷取的文字（可能是掃描件且 OCR 未啟用）")
@@ -269,8 +309,12 @@ def process_pdf(
         )
 
     property_info = classifier.classify(extraction.text)
-    matched = "、".join(property_info.get("matched_keywords") or []) or "無"
-    logger.info("  ├─ [分類] ✓ %s（命中: %s）", property_info["property_name"], matched)
+    # 日誌不寫出比對關鍵字原文（可能含地址/帳號片段），僅記物件遮罩與命中數量
+    logger.info(
+        "  ├─ [分類] ✓ %s（命中 %d 個關鍵字）",
+        mask(property_info["property_name"], keep=2),
+        len(property_info.get("matched_keywords") or []),
+    )
 
     missing = [
         name
@@ -284,9 +328,10 @@ def process_pdf(
     archive_path = None
     canonical_name = f"{record.period or '未知年月'}_{record.bill_type}.pdf"
     relative_name = f"{property_info['folder_name']}/{canonical_name}"
+    display_name = Path(relative_name).name  # 日誌只記檔名，不寫物件資料夾（地址）
 
     if dry_run or no_archive:
-        logger.info("  ├─ [歸檔預覽] ⚡ %s（未搬動檔案）", relative_name)
+        logger.info("  ├─ [歸檔預覽] ⚡ %s（未搬動檔案）", display_name)
     else:
         doc_kind = detect_doc_kind(extraction.text)
         result = archive_pdf(
@@ -303,17 +348,20 @@ def process_pdf(
         if result.action == "archived":
             logger.info(
                 "  ├─ [歸檔] ✓ %s（%s）",
-                archive_path,
+                archive_path.name if archive_path else display_name,
                 DOC_KIND_LABELS.get(doc_kind, doc_kind),
             )
         elif result.action == "replaced":
-            logger.info("  ├─ [歸檔] ✓ %s（以通知單取代先前的憑證）", archive_path)
+            logger.info(
+                "  ├─ [歸檔] ✓ %s（以通知單取代先前的憑證）",
+                archive_path.name if archive_path else display_name,
+            )
         elif result.action == "skipped_duplicate":
-            logger.info("  ├─ [歸檔] ⊘ 內容相同，已存在 %s", relative_name)
+            logger.info("  ├─ [歸檔] ⊘ 內容相同，已存在 %s", display_name)
         elif result.action == "skipped_receipt":
             logger.info("  ├─ [歸檔] ⊘ 略過繳費憑證（每期只保留通知單）")
         else:
-            logger.info("  ├─ [歸檔] ⊘ 已有同檔名檔案，略過（%s）", relative_name)
+            logger.info("  ├─ [歸檔] ⊘ 已有同檔名檔案，略過（%s）", display_name)
 
     # 寫入 Google 試算表（dry-run 亦會進入試算表以便檢查）
     sheet_status = "skipped_no_sheet"
@@ -322,10 +370,17 @@ def process_pdf(
             property_info["sheet_tab"], record, relative_name
         )
         if sheet_status == "duplicate":
-            logger.info("  ├─ [試算表] ⚠ 分頁「%s」已有相同紀錄（去重略過）", property_info["sheet_tab"])
+            logger.info(
+                "  ├─ [試算表] ⚠ 分頁「%s」已有相同紀錄（去重略過）",
+                mask(property_info["sheet_tab"], keep=2),
+            )
         else:
             tag = " [dry-run]" if dry_run else ""
-            logger.info("  ├─ [試算表] ✓ 已寫入分頁「%s」%s", property_info["sheet_tab"], tag)
+            logger.info(
+                "  ├─ [試算表] ✓ 已寫入分頁「%s」%s",
+                mask(property_info["sheet_tab"], keep=2),
+                tag,
+            )
     else:
         logger.info("  ├─ [試算表] - 略過寫入（已指定 --no-sheet）")
 
@@ -396,7 +451,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.query:
         settings.gmail_query = args.query
 
-    logger = setup_logger(settings.log_dir, verbose=not args.quiet)
+    logger = setup_logger(
+        settings.log_dir,
+        verbose=not args.quiet,
+        retention_days=settings.log_retention_days,
+    )
 
     mode_desc = "dry-run（寫入試算表預覽，不搬檔、不貼 Gmail 標籤）" if args.dry_run else "正式執行（寫入試算表、歸檔、加上 Gmail 標籤）"
     year_filter_desc = f"= {args.year} 年" if args.year else f">= {settings.min_year} 年（{settings.min_year} 年以前略過）"
@@ -409,12 +468,20 @@ def main(argv: list[str] | None = None) -> int:
     logger.info("  歸檔目錄  : %s", settings.output_base_dir)
     logger.info("  密碼來源  : %s（已載入 %d 組）", settings.password_source, len(settings.pdf_passwords))
     if not args.no_sheet and settings.google_sheet_id:
-        logger.info("  試算表 ID : %s", settings.google_sheet_id)
+        sheet_id_display = (
+            "***" + settings.google_sheet_id[-4:]
+            if len(settings.google_sheet_id) >= 4
+            else "***"
+        )
+        logger.info("  試算表 ID : %s", sheet_id_display)
     logger.info("======================================================================")
 
     try:
         settings.temp_dir.mkdir(parents=True, exist_ok=True)
         purge_stale_temp_files(settings.temp_dir, settings.temp_max_age_hours, logger)
+        if not _acquire_single_instance_lock(settings.temp_dir):
+            logger.error("偵測到另一個 bill automation 實例正在執行，結束以避免暫存/歸檔競態。")
+            return 3
         if not args.no_archive:
             try:
                 settings.output_base_dir.mkdir(parents=True, exist_ok=True)
@@ -426,7 +493,12 @@ def main(argv: list[str] | None = None) -> int:
 
         classifier = PropertyClassifier(settings.properties)
         credentials = get_credentials(settings)
-        gmail = GmailClient(credentials, settings.label_name)
+        gmail = GmailClient(
+            credentials,
+            settings.label_name,
+            max_attachment_bytes=settings.max_attachment_mb * 1024 * 1024,
+            max_attachments_per_message=settings.max_attachments_per_message,
+        )
         gmail.ensure_label()
         sheets = None if args.no_sheet else SheetsClient(credentials, settings.google_sheet_id)
     except Exception as exc:
@@ -488,7 +560,8 @@ def main(argv: list[str] | None = None) -> int:
         for pdf_path in pdf_files:
             stats["total_bills"] += 1
             logger.info("  [附件] %s（%.1f KB）", pdf_path.name, pdf_path.stat().st_size / 1024)
-            decrypted_files.append(pdf_path.with_name(f"dec_{pdf_path.name}"))
+            dec_path = pdf_path.with_name(f"dec_{secrets.token_hex(4)}_{pdf_path.name}")
+            decrypted_files.append(dec_path)
 
             try:
                 outcome = process_pdf(
@@ -502,6 +575,7 @@ def main(argv: list[str] | None = None) -> int:
                     enable_ocr=not args.no_ocr,
                     min_year=settings.min_year,
                     exact_year=args.year,
+                    decrypted_path=dec_path,
                 )
 
                 rec = outcome.record
@@ -509,7 +583,9 @@ def main(argv: list[str] | None = None) -> int:
                 usage_val = str(rec.usage) if rec and rec.usage is not None else "-"
                 amount_val = f"${rec.amount:,}" if rec and rec.amount is not None else "-"
                 due_val = rec.due_date if rec and rec.due_date else "-"
-                tab_name = outcome.property["sheet_tab"] if outcome.property else "(略過)"
+                tab_name = (
+                    mask(outcome.property["sheet_tab"], keep=2) if outcome.property else "(略過)"
+                )
                 b_type = rec.bill_type if rec else "-"
                 b_period = rec.period if rec and rec.period else "-"
 

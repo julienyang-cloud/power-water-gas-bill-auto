@@ -33,11 +33,15 @@ class ExtractionResult:
 # ----------------------------------------------------------------------
 # 解密
 # ----------------------------------------------------------------------
-def _decrypt_with_pikepdf(src: Path, dst: Path, passwords: list[str]) -> DecryptResult:
+def _decrypt_with_pikepdf(
+    src: Path, dst: Path, passwords: list[str], max_pages: int = 20
+) -> DecryptResult:
     import pikepdf
 
     try:
         with pikepdf.open(str(src)) as pdf:
+            if len(pdf.pages) > max_pages:
+                return DecryptResult(False, f"PDF 頁數超過上限（{max_pages} 頁）")
             was_encrypted = bool(pdf.is_encrypted)
             pdf.save(str(dst))
         return DecryptResult(
@@ -54,6 +58,8 @@ def _decrypt_with_pikepdf(src: Path, dst: Path, passwords: list[str]) -> Decrypt
     for index, password in enumerate(passwords, 1):
         try:
             with pikepdf.open(str(src), password=password) as pdf:
+                if len(pdf.pages) > max_pages:
+                    return DecryptResult(False, f"PDF 頁數超過上限（{max_pages} 頁）")
                 pdf.save(str(dst))
             return DecryptResult(True, f"已解密（使用第 {index} 組密碼）", index)
         except pikepdf.PasswordError:
@@ -71,11 +77,15 @@ def _import_pymupdf():
     return fitz
 
 
-def _decrypt_with_pymupdf(src: Path, dst: Path, passwords: list[str]) -> DecryptResult:
+def _decrypt_with_pymupdf(
+    src: Path, dst: Path, passwords: list[str], max_pages: int = 20
+) -> DecryptResult:
     fitz = _import_pymupdf()
 
     document = fitz.open(str(src))
     try:
+        if document.page_count > max_pages:
+            return DecryptResult(False, f"PDF 頁數超過上限（{max_pages} 頁）")
         if not document.is_encrypted:
             document.save(str(dst))
             return DecryptResult(True, "未加密（直接轉存）", 0)
@@ -101,8 +111,10 @@ def _decrypt_with_pymupdf(src: Path, dst: Path, passwords: list[str]) -> Decrypt
         document.close()
 
 
-def decrypt_pdf(source: Path, target: Path, passwords: list[str]) -> DecryptResult:
-    """依序嘗試 pikepdf、pymupdf，將 PDF 轉存為無加密檔案。"""
+def decrypt_pdf(
+    source: Path, target: Path, passwords: list[str], max_pages: int = 20
+) -> DecryptResult:
+    """依序嘗試 pikepdf、pymupdf，將 PDF 轉存為無加密檔案（頁數上限防資源耗盡）。"""
     source = Path(source)
     target = Path(target)
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -115,7 +127,7 @@ def decrypt_pdf(source: Path, target: Path, passwords: list[str]) -> DecryptResu
 
     for name, engine in engines:
         try:
-            result = engine(source, target, passwords)
+            result = engine(source, target, passwords, max_pages)
         except ImportError:
             notes.append(f"{name} 未安裝")
             continue
@@ -147,12 +159,12 @@ def _count_chars(text: str) -> int:
     return len(re.sub(r"\s", "", text or ""))
 
 
-def _extract_with_pdfplumber(pdf_path: Path) -> str:
+def _extract_with_pdfplumber(pdf_path: Path, max_pages: int = 20) -> str:
     import pdfplumber
 
     chunks: list[str] = []
     with pdfplumber.open(str(pdf_path)) as pdf:
-        for page in pdf.pages:
+        for page in pdf.pages[:max_pages]:
             try:
                 chunks.append(page.extract_text() or "")
             except Exception:
@@ -289,11 +301,14 @@ def _run_ocr_on_image(image_path: Path) -> list[str]:
     return [text for text in cleaned if text]
 
 
-def ocr_pdf(pdf_path: Path, dpi: int = 300) -> str:
+def ocr_pdf(pdf_path: Path, dpi: int = 300, max_pages: int = 20) -> str:
     """把每頁轉 300 DPI PNG 後交給 PaddleOCR，回傳合併文字。"""
     fitz = _import_pymupdf()
 
     document = fitz.open(str(pdf_path))
+    if len(document) > max_pages:
+        document.close()
+        raise ValueError(f"PDF 頁數超過上限（{max_pages} 頁）")
     pages: list[str] = []
     try:
         with tempfile.TemporaryDirectory(prefix="bill_ocr_") as temp_dir:
@@ -312,13 +327,14 @@ def extract_text(
     pdf_path: Path,
     enable_ocr: bool = True,
     min_chars: int = 50,
+    max_pages: int = 20,
 ) -> ExtractionResult:
     """pdfplumber 優先；字數不足才啟用 OCR。"""
     text = ""
     notes: list[str] = []
 
     try:
-        text = _extract_with_pdfplumber(pdf_path)
+        text = _extract_with_pdfplumber(pdf_path, max_pages)
     except ImportError:
         notes.append("pdfplumber 未安裝")
     except Exception as exc:
@@ -339,7 +355,7 @@ def extract_text(
         return ExtractionResult(text, count, f"{prefix}；{engine}" if prefix else engine)
 
     try:
-        ocr_text = ocr_pdf(pdf_path)
+        ocr_text = ocr_pdf(pdf_path, max_pages=max_pages)
     except Exception as exc:
         prefix = "；".join(notes)
         engine = f"OCR 失敗：{exc}"

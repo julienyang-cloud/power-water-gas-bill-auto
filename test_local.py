@@ -34,6 +34,20 @@ FIELDS = (
     "due_date",
 )
 
+_REDACT_KEYS = {"user_id", "address"}
+
+
+def _redact_for_print(value):
+    """印出 payload 前遮罩 user_id/address（key 比對不分大小寫）。"""
+    if isinstance(value, dict):
+        return {
+            key: ("***" if str(key).lower() in _REDACT_KEYS else _redact_for_print(item))
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_for_print(item) for item in value]
+    return value
+
 
 def _configure_stdout() -> None:
     for stream in (sys.stdout, sys.stderr):
@@ -121,7 +135,10 @@ def main(argv: list[str] | None = None) -> int:
 
             decrypted_path = work_dir / pdf_path.name
             decrypt_result = decrypt_pdf(
-                pdf_path, decrypted_path, settings.pdf_passwords
+                pdf_path,
+                decrypted_path,
+                settings.pdf_passwords,
+                max_pages=settings.max_pdf_pages,
             )
             print(f"[解密] {decrypt_result.message}")
 
@@ -135,6 +152,7 @@ def main(argv: list[str] | None = None) -> int:
                 decrypted_path,
                 enable_ocr=not args.no_ocr,
                 min_chars=settings.ocr_min_chars,
+                max_pages=settings.max_pdf_pages,
             )
             print(f"[擷取] {extraction.engine}，{extraction.char_count} 字")
 
@@ -176,16 +194,19 @@ def main(argv: list[str] | None = None) -> int:
                     usage_v,
                     amt_v,
                     due_v,
-                    property_info["sheet_tab"],
+                    mask(property_info["sheet_tab"], keep=2),
                     f"成功({completeness})",
                 ])
 
-                matched = "、".join(property_info.get("matched_keywords") or []) or "無"
+                matched_count = len(property_info.get("matched_keywords") or [])
                 print(
                     f"[類型] {record.bill_type}｜收費年月 {record.period or '?'}"
-                    f"｜用戶 {record.user_id or '?'}"
+                    f"｜用戶 {mask(record.user_id) if record.user_id else '?'}"
                 )
-                print(f"[分類] {property_info['property_name']}（命中：{matched}）")
+                print(
+                    f"[分類] {mask(property_info['property_name'], keep=2)}"
+                    f"（命中 {matched_count} 個關鍵字）"
+                )
                 planned = (
                     f"{settings.output_base_dir}/"
                     f"{property_info['folder_name']}/"
@@ -197,6 +218,10 @@ def main(argv: list[str] | None = None) -> int:
             if args.dump_text:
                 text_file = text_dir / f"{pdf_path.stem}.txt"
                 text_file.write_text(extraction.text, encoding="utf-8")
+                print(
+                    f"[警告] 文字檔含完整帳單個資，僅供本機排查；"
+                    f"結束後請刪除 {text_file}。"
+                )
                 print(f"[文字] 已另存 {text_file}")
 
             payload = {
@@ -211,13 +236,15 @@ def main(argv: list[str] | None = None) -> int:
                     "char_count": extraction.char_count,
                     "used_ocr": extraction.used_ocr,
                 },
-                "parse": parse_payload,
-                "raw": raw_payload,
+                "parse": _redact_for_print(parse_payload),
+                "raw": _redact_for_print(raw_payload),
                 "classification": {
-                    "property_name": property_info.get("property_name"),
-                    "folder_name": property_info.get("folder_name"),
-                    "sheet_tab": property_info.get("sheet_tab"),
-                    "matched_keywords": property_info.get("matched_keywords") or [],
+                    "property_name": mask(property_info.get("property_name"), keep=2),
+                    "folder_name": mask(property_info.get("folder_name"), keep=2),
+                    "sheet_tab": mask(property_info.get("sheet_tab"), keep=2),
+                    "matched_keywords_count": len(
+                        property_info.get("matched_keywords") or []
+                    ),
                 },
                 "planned_archive": planned,
                 "field_completeness": completeness,

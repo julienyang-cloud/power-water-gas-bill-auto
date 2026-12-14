@@ -17,6 +17,9 @@ logger = logging.getLogger("bills")
 
 _DASH_VARIANTS = re.compile(r"[~～至－–—]")
 
+# 試算表公式注入防護：以這些字元開頭（忽略前導空白）的文字不應被當成公式執行
+_FORMULA_PREFIXES = ("=", "+", "-", "@", "|")
+
 
 class SheetsClient:
     def __init__(self, credentials, sheet_id: str, headers: list[str] | None = None):
@@ -105,7 +108,10 @@ class SheetsClient:
 
         processed_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         row = record.sheet_row(archive_name, processed_at)
-        worksheet.append_row(row, value_input_option="USER_ENTERED")
+        # RAW：不讓 Sheets 將文字解讀為公式/日期（型別由 sheet_row 的 int/str 決定）；
+        # 再對文字格做公式注入防護（前綴 ' 強制純文字）
+        safe_row = [self._neutralize_formula(value) for value in row]
+        worksheet.append_row(safe_row, value_input_option="RAW")
 
         # 自動依 B 欄（收費年月）從遠到近（升冪）排序
         try:
@@ -116,6 +122,16 @@ class SheetsClient:
         if key:
             keys.add(key)
         return "appended"
+
+    @staticmethod
+    def _neutralize_formula(value: Any) -> Any:
+        """若文字以公式前綴開頭，加上前導單引號強制轉為純文字。"""
+        if not isinstance(value, str):
+            return value
+        stripped = value.lstrip(" \t\r\n")
+        if stripped[:1] in _FORMULA_PREFIXES:
+            return "'" + value
+        return value
 
     def is_duplicate(self, tab: str, record: BillRecord) -> bool:
         key = self._make_key(record.bill_type, record.billing_period or record.period)
