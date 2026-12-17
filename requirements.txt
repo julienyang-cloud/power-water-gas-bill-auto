@@ -4,8 +4,8 @@
 # See requirements.lock for the full transitive dependency set.
 
 # Google API / Sheets
-google-api-python-client==2.204.0
-google-auth-oauthlib==1.5.0
+google-api-python-client==2.204.1
+google-auth-oauthlib==1.6.0
 gspread==6.2.1
 python-dotenv==1.2.4
 

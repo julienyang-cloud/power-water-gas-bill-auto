@@ -27,10 +27,10 @@ frozenlist==1.8.0
 fsspec==2026.9.0
 future==1.0.0
 google-api-core==2.44.0
-google-api-python-client==2.204.0
+google-api-python-client==2.204.1
 google-auth==2.63.1
 google-auth-httplib2==0.4.4
-google-auth-oauthlib==1.5.0
+google-auth-oauthlib==1.6.0
 googleapis-common-protos==1.76.0
 gspread==6.2.1
 h11==0.16.0
